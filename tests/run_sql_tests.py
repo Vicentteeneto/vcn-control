@@ -152,6 +152,52 @@ with tempfile.TemporaryDirectory(prefix='vcn-db-', dir=work) as directory:
         case('PATCH legado pode limpar somente o sinal de modo Wi-Fi',
             "update public.configuracoes set modo_config_wifi=false where id='portao_principal';"+require(
             "(select not modo_config_wifi from public.configuracoes where id='portao_principal')",'Confirmação Wi-Fi quebrada'),DEVICE)
+        # Proposta de reinício (supabase/propostas/): fila do firmware com reiniciar_esp32.
+        restart=(ROOT/'supabase/propostas/20261216_reinicio_esp32.sql').read_text()
+        restart_revert=(ROOT/'supabase/seguranca_opcional/07_reverter_reinicio_esp32.sql').read_text()
+        RESTART='44444444-4444-4444-8444-444444444444'
+        RESTART_KEPT='55555555-5555-4555-8555-555555555555'
+        device_queue="(select id from public.comandos_pendentes_validos where acao in ('abrir','fechar','reiniciar_esp32') and id='"+RESTART+"')"
+        case('sem a proposta, o banco recusa reiniciar_esp32',
+             denied("insert into public.comandos(acao,usuario_id) values('reiniciar_esp32','"+ADMIN+"')"),ADMIN)
+        sql(restart)
+        sql(restart)  # reaplicação segura
+        case('administrador pede reinício e a placa o confirma uma única vez',
+             "insert into public.comandos(id,acao,usuario_id) values('"+RESTART+"','reiniciar_esp32','"+ADMIN+"');"
+             "select set_config('request.jwt.claim.sub','"+DEVICE+"',true);"+
+             require(device_queue+" is not null",'Reinício não chegou à fila da placa')+
+             # Mesmo PATCH do firmware: filtro executado=false e retorno da linha (Prefer: return=representation).
+             "do $$ declare n int; ex boolean; exp boolean; begin update public.comandos set executado=true where id='"+RESTART+"' and executado=false "
+             "returning executado,expirado into ex,exp; "
+             "get diagnostics n=row_count; if n<>1 or not ex or exp then raise exception 'Confirmação do reinício falhou'; end if; "
+             "update public.comandos set executado=true where id='"+RESTART+"' and executado=false; "
+             "get diagnostics n=row_count; if n<>0 then raise exception 'Reinício confirmado duas vezes'; end if; end $$;"+
+             require("(select executado and executado_em is not null from public.comandos where id='"+RESTART+"')",'Horário do servidor ausente'),ADMIN)
+        case('usuário comum não pede reinício',
+             denied("insert into public.comandos(acao,usuario_id) values('reiniciar_esp32','"+USER+"')"),USER)
+        case('placa não cria pedido de reinício',
+             denied("insert into public.comandos(acao,usuario_id) values('reiniciar_esp32','"+DEVICE+"')"),DEVICE)
+        case('reinício vencido não chega à placa nem é confirmado',
+             "insert into public.comandos(id,acao,usuario_id) values('"+RESTART+"','reiniciar_esp32','"+ADMIN+"');"
+             "update public.comandos set expira_em=now()-interval '5 minutes' where id='"+RESTART+"';"
+             "select set_config('request.jwt.claim.sub','"+DEVICE+"',true);"+
+             require(device_queue+" is null",'Reinício vencido entregue')+
+             "update public.comandos set executado=true where id='"+RESTART+"';"
+             "select set_config('request.jwt.claim.sub','"+ADMIN+"',true);"+
+             require("(select not executado from public.comandos where id='"+RESTART+"')",'Reinício vencido confirmado'),ADMIN)
+        case('ações fora da lista continuam barradas pela constraint',
+             denied("insert into public.comandos(acao,usuario_id) values('config_wifi','"+ADMIN+"')"),ADMIN)
+        sql("insert into public.comandos(id,acao,usuario_id) values('"+RESTART_KEPT+"','reiniciar_esp32','"+ADMIN+"');")
+        sql(restart_revert)
+        case('reversão do reinício preserva o histórico e volta a recusar pedidos novos',
+             require("exists(select 1 from public.comandos where id='"+RESTART_KEPT+"')",'Histórico apagado na reversão')+
+             denied("insert into public.comandos(acao,usuario_id) values('reiniciar_esp32','"+ADMIN+"')"),ADMIN)
+        case('após a reversão a placa deixa de ver pedidos de reinício',
+             require("not exists(select 1 from public.comandos_pendentes_validos where id='"+RESTART_KEPT+"')",'Reinício visível após reversão'),DEVICE)
+        sql("delete from public.comandos where id='"+RESTART_KEPT+"';")  # só o banco descartável
+        sql(restart)         # proposta aceita a constraint revertida (NOT VALID)
+        sql(restart_revert)  # e o restante dos testes segue no estado original
+
         case('admin humano mantém controle e aprovação',
             require('public.is_admin()','Administrador humano bloqueado')+
             "update public.configuracoes set tempo_pulso_ms=500; update public.usuarios set aprovado=true where id='"+WAITING+"';"+

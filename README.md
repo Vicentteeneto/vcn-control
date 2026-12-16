@@ -14,6 +14,10 @@ Revisão local da interface e das regras de integração, preservando o protocol
 - Validação de duração/prazo na interface; regras equivalentes propostas no banco.
 - Arquivos de navegador com hash e cache isolado do aplicativo, sem apagar caches de outros projetos.
 
+## Firmware do ESP32
+
+O fonte está em `firmware/vcn-control-esp32/`, com instruções de gravação, primeiro uso e plano de teste em `firmware/README.md`. A ação `reiniciar_esp32` depende da proposta `supabase/propostas/20261216_reinicio_esp32.sql`, que não é aplicada automaticamente.
+
 ## Banco: migrações aplicadas
 
 1. `supabase/migrations/20261105225837_compatibilidade_e_validacao_vcn.sql`: acrescenta `wifi_setup_ssid` esperado pelo firmware, valida configurações e faz o servidor definir os estados iniciais dos pedidos. Mantém a conta e os endpoints atuais.
